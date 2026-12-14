@@ -1,0 +1,9 @@
+{
+  "directives": [
+    "Include @coraza.conf",
+    "SecRuleEngine On",
+    "Include @crs-setup.conf",
+    "Include @owasp_crs/*.conf",
+    "SecAction \"id:1003,phase:1,pass,setvar:ip.requests=+1,expirevar:ip.requests=60\""
+  ]
+}
