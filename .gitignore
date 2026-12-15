@@ -24,3 +24,5 @@ env/
 # Other
 coverage/
 *.sha256
+bin/
+*.log
