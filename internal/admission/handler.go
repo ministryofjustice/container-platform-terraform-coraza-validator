@@ -2,6 +2,7 @@ package admission
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -15,14 +16,12 @@ import (
 
 // Handler processes Kubernetes validating admission requests.
 //
-// The injected WAFValidator keeps Kubernetes admission independent
-// of the underlying Composer validation implementation.
+// The injected validator keeps admission independent of
+// the underlying Composer validation implementation.
 type Handler struct {
 	Validator validator.WAFValidator
 }
 
-// ServeHTTP receives an AdmissionReview from the Kubernetes API
-// server and returns an admission decision.
 func (h *Handler) ServeHTTP(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -36,8 +35,7 @@ func (h *Handler) ServeHTTP(
 		return
 	}
 
-	// Bound the request body size to prevent unbounded memory
-	// consumption when decoding admission requests.
+	// Bound the request body size to limit memory consumption.
 	r.Body = http.MaxBytesReader(
 		w,
 		r.Body,
@@ -68,7 +66,7 @@ func (h *Handler) ServeHTTP(
 
 	req := review.Request
 
-	// Log the request identity without logging the complete
+	// Record request identity without logging the complete
 	// application-specific WAF configuration.
 	log.Printf(
 		"Admission request: operation=%s namespace=%s name=%s uid=%s dryRun=%t",
@@ -79,8 +77,8 @@ func (h *Handler) ServeHTTP(
 		req.DryRun != nil && *req.DryRun,
 	)
 
-	// Kubernetes requires the response UID to match the
-	// original admission request UID.
+	// Kubernetes requires the response UID to match
+	// the original admission request.
 	response := &admissionv1.AdmissionResponse{
 		UID:     req.UID,
 		Allowed: true,
@@ -88,8 +86,7 @@ func (h *Handler) ServeHTTP(
 
 	var err error
 
-	// Verify the expected resource and operation even though
-	// the webhook registration already restricts them.
+	// Verify the expected resource and operation.
 	if req.Resource.Group != "gateway.envoyproxy.io" ||
 		req.Resource.Version != "v1alpha1" ||
 		req.Resource.Resource != "envoyextensionpolicies" ||
@@ -101,13 +98,31 @@ func (h *Handler) ServeHTTP(
 		err = fmt.Errorf("unexpected admission operation")
 
 	} else {
-		// Object contains the proposed resource that Kubernetes
-		// is attempting to persist.
 		err = h.validate(req.Object.Raw)
 	}
 
-	// Return an explicit admission denial when the submitted
-	// configuration cannot be loaded.
+	// Temporary saturation is an infrastructure failure,
+	// not an invalid application configuration.
+	//
+	// HTTP 503 causes Kubernetes to apply failurePolicy.
+	if errors.Is(err, validator.ErrValidatorBusy) {
+		log.Printf(
+			"Admission unavailable: operation=%s namespace=%s name=%s uid=%s reason=validator_busy",
+			req.Operation,
+			req.Namespace,
+			req.Name,
+			req.UID,
+		)
+
+		http.Error(
+			w,
+			"Coraza validator temporarily busy",
+			http.StatusServiceUnavailable,
+		)
+		return
+	}
+
+	// Convert invalid configuration into an explicit denial.
 	if err != nil {
 		response.Allowed = false
 		response.Result = &metav1.Status{
@@ -117,7 +132,7 @@ func (h *Handler) ServeHTTP(
 		}
 	}
 
-	// Record both successful and unsuccessful decisions.
+	// Record both accepted and rejected admission decisions.
 	log.Printf(
 		"Admission decision: operation=%s namespace=%s name=%s uid=%s allowed=%t",
 		req.Operation,
@@ -135,7 +150,10 @@ func (h *Handler) ServeHTTP(
 		Response: response,
 	}
 
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set(
+		"Content-Type",
+		"application/json",
+	)
 
 	if err := json.NewEncoder(w).Encode(result); err != nil {
 		log.Printf(
@@ -147,8 +165,6 @@ func (h *Handler) ServeHTTP(
 
 // validate extracts and validates every Coraza configuration
 // contained within the submitted EnvoyExtensionPolicy.
-//
-// If any configuration fails, reject the entire policy.
 func (h *Handler) validate(data []byte) error {
 	configs, err := policy.ExtractCorazaConfigs(data)
 	if err != nil {
@@ -167,9 +183,20 @@ func (h *Handler) validate(data []byte) error {
 			i+1,
 		)
 
-		// Delegate configuration-load validation to the
-		// injected validator implementation.
+		// The concurrency-limited validator acquires a slot
+		// before invoking Composer's WAF construction.
 		if err := h.Validator.Validate(config); err != nil {
+
+			// Do not classify service saturation as an
+			// invalid application configuration.
+			if errors.Is(err, validator.ErrValidatorBusy) {
+				log.Printf(
+					"Coraza WAF configuration %d could not be validated: validator busy",
+					i+1,
+				)
+				return err
+			}
+
 			log.Printf(
 				"Coraza WAF configuration %d rejected",
 				i+1,
