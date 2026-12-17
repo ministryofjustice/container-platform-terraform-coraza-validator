@@ -1,9 +1,7 @@
-# Use the Go version required by the tested Composer dependency.
-# Supply GO_VERSION from the application's go.mod/toolchain.
+# Use the Go toolchain required by the tested Composer dependency.
 ARG GO_VERSION
 
-# Build on the native architecture of the build machine.
-# Go cross-compiles for the requested target architecture.
+# Build using the native architecture of the build machine.
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION} AS builder
 
 ARG TARGETOS
@@ -11,25 +9,25 @@ ARG TARGETARCH
 
 WORKDIR /src
 
-# Cache dependency downloads separately from application source.
+# Cache dependencies separately from application source.
 COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
 
-# Build the standalone validation CLI.
+# Cross-compile the standalone CLI for the target architecture.
 RUN CGO_ENABLED=0 \
     GOOS=${TARGETOS} \
     GOARCH=${TARGETARCH} \
     go build -trimpath -o /validate ./cmd/validate
 
-# Build the Kubernetes admission webhook.
+# Cross-compile the Kubernetes admission webhook.
 RUN CGO_ENABLED=0 \
     GOOS=${TARGETOS} \
     GOARCH=${TARGETARCH} \
     go build -trimpath -o /webhook ./cmd/webhook
 
-# Minimal runtime image for local configuration validation.
+# Minimal runtime image for the standalone CLI.
 FROM gcr.io/distroless/static:nonroot AS cli
 
 COPY --from=builder /validate /validate
