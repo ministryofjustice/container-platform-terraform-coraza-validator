@@ -10,15 +10,66 @@ import (
 	"go.uber.org/zap"
 )
 
+const (
+	// Initial concurrency limit per validator pod.
+	// Benchmark before enabling production enforcement.
+	maxConcurrentValidations = 2
+)
+
+// startupConfig verifies that the validator can load its
+// required configuration dependencies.
+//
+// This is a startup dependency check, not global
+// configuration compatibility validation.
+const startupConfig = `{
+	"directives": [
+		"Include @coraza.conf",
+		"SecRuleEngine On",
+		"Include @crs-setup.conf",
+		"Include @owasp_crs/*.conf",
+		"Include /etc/coraza/cp/coraza-cp.conf"
+	]
+}`
+
 func main() {
-	// Use the same validator implementation as the standalone CLI.
-	v := &validator.ComposerValidator{
+	log.Println("Initialising Coraza admission validator")
+
+	// Initialise Composer's existing validation functionality.
+	composerValidator := &validator.ComposerValidator{
 		Logger: zap.NewNop(),
 	}
 
+	// Limit the number of simultaneous WAF compilations.
+	v := validator.NewLimitedValidator(
+		composerValidator,
+		maxConcurrentValidations,
+	)
+
+	log.Printf(
+		"Maximum concurrent WAF validations per pod: %d",
+		maxConcurrentValidations,
+	)
+
+	// Verify required Coraza, CRS and CP configuration
+	// resources before accepting admission requests.
+	log.Println("Running startup WAF configuration validation")
+
+	if err := v.Validate([]byte(startupConfig)); err != nil {
+		// Do not accept admission requests if the validator
+		// cannot initialise successfully.
+		log.Fatalf(
+			"Startup WAF configuration validation failed: %v",
+			err,
+		)
+	}
+
+	log.Println(
+		"Startup WAF configuration validation successful",
+	)
+
 	mux := http.NewServeMux()
 
-	// Kubernetes sends AdmissionReview requests to this endpoint.
+	// Inject the concurrency-limited validator.
 	mux.Handle(
 		"/validate",
 		&admission.Handler{
@@ -26,12 +77,19 @@ func main() {
 		},
 	)
 
-	// Basic process health endpoint.
-	//
-	// This confirms that the HTTPS server is responding.
-	// A separate readiness check will be added during hardening.
+	// Liveness confirms that the HTTPS process is responding.
+	// Do not perform expensive compilation during probes.
 	mux.HandleFunc(
 		"/healthz",
+		func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		},
+	)
+
+	// The server starts only after successful startup validation.
+	// Therefore, reaching /readyz confirms initialisation passed.
+	mux.HandleFunc(
+		"/readyz",
 		func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusOK)
 		},
@@ -46,13 +104,13 @@ func main() {
 		IdleTimeout:       30 * time.Second,
 	}
 
+	log.Println("Coraza admission validator initialised successfully")
 	log.Println("Coraza admission webhook listening on :8443")
 
-	// Kubernetes admission webhooks require HTTPS.
-	// cert-manager provisions the mounted certificate and key.
+	// cert-manager provisions the mounted TLS certificate.
 	//
-	// This loads the certificate at startup. Certificate rotation
-	// requires additional handling before production use.
+	// ListenAndServeTLS loads the certificate at startup.
+	// Certificate rotation must be handled separately.
 	log.Fatal(
 		server.ListenAndServeTLS(
 			"/certs/tls.crt",
