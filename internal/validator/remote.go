@@ -3,7 +3,9 @@ package validator
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 )
 
@@ -16,12 +18,17 @@ type RemoteValidator struct {
 
 var _ WAFValidator = (*RemoteValidator)(nil)
 
+// validationResponse represents the worker's structured
+// configuration-validation error.
+type validationResponse struct {
+	Error string `json:"error"`
+}
+
 // Validate forwards raw Composer configuration to the worker.
 func (v *RemoteValidator) Validate(
 	ctx context.Context,
 	config []byte,
 ) error {
-	// Propagate the original admission request context.
 	req, err := http.NewRequestWithContext(
 		ctx,
 		http.MethodPost,
@@ -39,6 +46,7 @@ func (v *RemoteValidator) Validate(
 	)
 
 	response, err := v.Client.Do(req)
+
 	if err != nil {
 		if ctx.Err() != nil ||
 			errors.Is(err, context.DeadlineExceeded) {
@@ -50,14 +58,41 @@ func (v *RemoteValidator) Validate(
 
 	defer response.Body.Close()
 
-	// Translate worker responses into validation results.
-	// Do not expose arbitrary worker response contents.
 	switch response.StatusCode {
 	case http.StatusOK:
 		return nil
 
 	case http.StatusUnprocessableEntity:
-		return ErrInvalidConfiguration
+		// Decode the original compiler diagnostic.
+		//
+		// Allow additional space for JSON escaping and
+		// the truncation marker.
+		const maxResponseSize = 64 * 1024
+
+		body, err := io.ReadAll(
+			io.LimitReader(
+				response.Body,
+				maxResponseSize+1,
+			),
+		)
+
+		if err != nil || len(body) > maxResponseSize {
+			return ErrValidatorUnavailable
+		}
+
+		var result validationResponse
+
+		if err := json.Unmarshal(body, &result); err != nil {
+			// A malformed worker response is an internal
+			// protocol failure, not a compiler diagnostic.
+			return ErrValidatorUnavailable
+		}
+
+		// Preserve the detailed error while retaining
+		// ErrInvalidConfiguration for errors.Is().
+		return &ConfigurationError{
+			Detail: result.Error,
+		}
 
 	case http.StatusServiceUnavailable:
 		return ErrValidatorBusy

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,10 +21,10 @@ const (
 	workerAddress            = "127.0.0.1:8080"
 )
 
-// Verify both CRS bundles before accepting admission requests.
+// Verify both CRS bundles before accepting validation requests.
 //
-// This checks the worker's configuration dependencies.
-// It does not validate every existing application policy.
+// This checks the worker's configuration dependencies,
+// rather than validating every existing application policy.
 const startupConfigTemplate = `{
 	"crs_version": "%s",
 	"directives": [
@@ -35,11 +36,15 @@ const startupConfigTemplate = `{
 	]
 }`
 
+// validationResponse is the internal protocol used to return
+// detailed configuration errors to the admission webhook.
+type validationResponse struct {
+	Error string `json:"error"`
+}
+
 func main() {
-	// Support a lightweight exec-based Kubernetes health probe.
-	//
-	// The worker binds to localhost, which cannot be reached
-	// directly by a normal kubelet HTTP probe.
+	// Support Kubernetes exec-based health checks without
+	// requiring curl or a shell in the distroless image.
 	if len(os.Args) == 2 && os.Args[1] == "healthcheck" {
 		runHealthcheck()
 		return
@@ -52,21 +57,19 @@ func main() {
 		Timeout:    compilationTimeout,
 	}
 
-	// Apply concurrency control where compilation actually occurs.
+	// Apply concurrency control where compilation occurs.
 	v := validator.NewLimitedValidator(
 		processValidator,
 		maxConcurrentValidations,
 	)
 
-	// Startup validation receives a longer deadline than
-	// normal admission requests.
+	// Startup checks have a longer execution deadline
+	// than normal admission requests.
 	startupValidator := &validator.ProcessValidator{
 		BinaryPath: "/validate",
 		Timeout:    60 * time.Second,
 	}
 
-	// Compile each CRS bundle sequentially to reduce
-	// startup CPU and memory pressure.
 	for _, version := range []string{"lts", "latest"} {
 		config := fmt.Sprintf(
 			startupConfigTemplate,
@@ -123,7 +126,7 @@ func main() {
 			start := time.Now()
 
 			// Propagate cancellation from the webhook's
-			// internal HTTP request to the compiler.
+			// HTTP request to the compilation subprocess.
 			err = v.Validate(r.Context(), config)
 
 			log.Printf(
@@ -132,8 +135,6 @@ func main() {
 				err == nil,
 			)
 
-			// The internal protocol uses HTTP status codes.
-			// Raw compiler output is not returned.
 			switch {
 			case err == nil:
 				w.WriteHeader(http.StatusOK)
@@ -142,7 +143,9 @@ func main() {
 				err,
 				validator.ErrValidatorBusy,
 			):
-				w.WriteHeader(
+				http.Error(
+					w,
+					"validator busy",
 					http.StatusServiceUnavailable,
 				)
 
@@ -153,7 +156,9 @@ func main() {
 				errors.Is(err, context.DeadlineExceeded),
 				errors.Is(err, context.Canceled):
 
-				w.WriteHeader(
+				http.Error(
+					w,
+					"validation deadline exceeded",
 					http.StatusGatewayTimeout,
 				)
 
@@ -161,12 +166,39 @@ func main() {
 				err,
 				validator.ErrInvalidConfiguration,
 			):
+				// Return the original compiler diagnostic
+				// as a structured configuration error.
+				//
+				// Do not log the raw diagnostic here because
+				// it may contain application-specific data.
+				w.Header().Set(
+					"Content-Type",
+					"application/json",
+				)
+
 				w.WriteHeader(
 					http.StatusUnprocessableEntity,
 				)
 
+				response := validationResponse{
+					Error: err.Error(),
+				}
+
+				if encodeErr := json.NewEncoder(w).Encode(
+					response,
+				); encodeErr != nil {
+					log.Printf(
+						"Failed to encode validation response: %v",
+						encodeErr,
+					)
+				}
+
 			default:
-				w.WriteHeader(
+				// Unexpected failures must not expose
+				// process output or stack traces.
+				http.Error(
+					w,
+					"validation worker unavailable",
 					http.StatusInternalServerError,
 				)
 			}
@@ -189,9 +221,8 @@ func main() {
 		},
 	)
 
-	// Containers in the same pod share a network namespace.
-	// Bind to localhost so no additional Kubernetes Service
-	// is required for the worker.
+	// Bind to localhost because containers in the same
+	// Kubernetes pod share a network namespace.
 	server := &http.Server{
 		Addr:              workerAddress,
 		Handler:           mux,
@@ -209,10 +240,8 @@ func main() {
 	log.Fatal(server.ListenAndServe())
 }
 
-// runHealthcheck allows Kubernetes to check the worker's
-// localhost health endpoint without curl or a shell.
-//
-// This is particularly useful with a distroless image.
+// runHealthcheck supports exec-based Kubernetes probes
+// using the existing worker executable.
 func runHealthcheck() {
 	client := &http.Client{
 		Timeout: time.Second,

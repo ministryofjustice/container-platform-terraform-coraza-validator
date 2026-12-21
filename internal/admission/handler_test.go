@@ -646,3 +646,78 @@ func TestAdmissionHandlerWithoutCoraza(t *testing.T) {
 		t.Fatal("expected non-Coraza policy to be accepted")
 	}
 }
+
+// TestAdmissionHandlerDetailedCompilerError verifies that
+// the original compiler diagnostic is returned to Kubernetes.
+func TestAdmissionHandlerDetailedCompilerError(t *testing.T) {
+	diagnostic := "Coraza WAF configuration failed to load: " +
+		"invalid arguments, expected collection TX"
+
+	v := &fakeValidator{
+		err: &validator.ConfigurationError{
+			Detail: diagnostic,
+		},
+	}
+
+	handler := &Handler{
+		Validator: v,
+	}
+
+	review := newAdmissionReview(
+		admissionv1.Create,
+		[]byte(validPolicy),
+	)
+
+	body, err := json.Marshal(review)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"/validate",
+		bytes.NewReader(body),
+	)
+
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf(
+			"expected HTTP 200, got %d",
+			recorder.Code,
+		)
+	}
+
+	var result admissionv1.AdmissionReview
+
+	if err := json.Unmarshal(
+		recorder.Body.Bytes(),
+		&result,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	if result.Response == nil {
+		t.Fatal("missing admission response")
+	}
+
+	if result.Response.Allowed {
+		t.Fatal("expected invalid policy to be rejected")
+	}
+
+	if result.Response.Result == nil {
+		t.Fatal("missing admission denial status")
+	}
+
+	expected := "Coraza WAF validation failed: " + diagnostic
+
+	if result.Response.Result.Message != expected {
+		t.Fatalf(
+			"expected diagnostic %q, got %q",
+			expected,
+			result.Response.Result.Message,
+		)
+	}
+}

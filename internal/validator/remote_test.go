@@ -5,24 +5,50 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
 
 func TestRemoteValidator(t *testing.T) {
 	tests := []struct {
-		name    string
-		status  int
-		wantErr error
+		name       string
+		status     int
+		body       string
+		wantErr    error
+		wantDetail string
 	}{
 		{
 			name:   "valid configuration",
 			status: http.StatusOK,
 		},
 		{
-			name:    "invalid configuration",
+			name:   "invalid configuration",
+			status: http.StatusUnprocessableEntity,
+			body: `{
+				"error": "invalid arguments, expected collection TX"
+			}`,
+			wantErr:    ErrInvalidConfiguration,
+			wantDetail: "invalid arguments, expected collection TX",
+		},
+		{
+			name:       "empty compiler diagnostic",
+			status:     http.StatusUnprocessableEntity,
+			body:       `{"error":""}`,
+			wantErr:    ErrInvalidConfiguration,
+			wantDetail: ErrInvalidConfiguration.Error(),
+		},
+		{
+			name:    "malformed worker response",
 			status:  http.StatusUnprocessableEntity,
-			wantErr: ErrInvalidConfiguration,
+			body:    "not valid JSON",
+			wantErr: ErrValidatorUnavailable,
+		},
+		{
+			name:    "oversized worker response",
+			status:  http.StatusUnprocessableEntity,
+			body:    strings.Repeat("x", 70*1024),
+			wantErr: ErrValidatorUnavailable,
 		},
 		{
 			name:    "worker busy",
@@ -37,6 +63,7 @@ func TestRemoteValidator(t *testing.T) {
 		{
 			name:    "worker failure",
 			status:  http.StatusInternalServerError,
+			body:    "internal process information",
 			wantErr: ErrValidatorUnavailable,
 		},
 	}
@@ -49,7 +76,16 @@ func TestRemoteValidator(t *testing.T) {
 						w http.ResponseWriter,
 						r *http.Request,
 					) {
+						w.Header().Set(
+							"Content-Type",
+							"application/json",
+						)
+
 						w.WriteHeader(tc.status)
+
+						_, _ = w.Write(
+							[]byte(tc.body),
+						)
 					},
 				),
 			)
@@ -73,6 +109,31 @@ func TestRemoteValidator(t *testing.T) {
 					tc.wantErr,
 					err,
 				)
+			}
+
+			// Verify that the original compiler diagnostic
+			// survives communication with the worker.
+			if tc.wantDetail != "" {
+				if err == nil ||
+					!strings.Contains(
+						err.Error(),
+						tc.wantDetail,
+					) {
+					t.Fatalf(
+						"expected diagnostic %q, got %v",
+						tc.wantDetail,
+						err,
+					)
+				}
+			}
+
+			if errors.Is(err, ErrValidatorUnavailable) {
+				if strings.Contains(
+					err.Error(),
+					"internal process information",
+				) {
+					t.Fatal("internal worker output exposed")
+				}
 			}
 		})
 	}

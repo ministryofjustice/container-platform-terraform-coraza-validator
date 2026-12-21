@@ -6,15 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
 
 // createTestExecutable creates a harmless temporary executable
-// for testing process exit codes and deadline enforcement.
-//
-// Bash is not required by the production image.
-// These tests use the development environment's POSIX shell.
+// for testing subprocess behaviour independently of Composer.
 func createTestExecutable(
 	t *testing.T,
 	body string,
@@ -25,7 +23,10 @@ func createTestExecutable(
 		t.Skip("requires a POSIX test environment")
 	}
 
-	path := filepath.Join(t.TempDir(), "validate")
+	path := filepath.Join(
+		t.TempDir(),
+		"validate",
+	)
 
 	if err := os.WriteFile(
 		path,
@@ -40,22 +41,36 @@ func createTestExecutable(
 
 func TestProcessValidator(t *testing.T) {
 	tests := []struct {
-		name    string
-		script  string
-		wantErr error
+		name       string
+		script     string
+		wantErr    error
+		wantDetail string
 	}{
 		{
 			name:   "valid configuration",
 			script: "exit 0",
 		},
 		{
-			name:    "invalid configuration",
-			script:  "exit 1",
-			wantErr: ErrInvalidConfiguration,
+			name: "invalid configuration",
+			script: `
+				echo 'invalid arguments, expected collection TX' >&2
+				exit 1
+			`,
+			wantErr:    ErrInvalidConfiguration,
+			wantDetail: "invalid arguments, expected collection TX",
 		},
 		{
-			name:    "unexpected process failure",
-			script:  "exit 2",
+			name:       "invalid configuration without diagnostic",
+			script:     "exit 1",
+			wantErr:    ErrInvalidConfiguration,
+			wantDetail: ErrInvalidConfiguration.Error(),
+		},
+		{
+			name: "unexpected process failure",
+			script: `
+				echo 'internal process information' >&2
+				exit 2
+			`,
 			wantErr: ErrValidatorUnavailable,
 		},
 	}
@@ -82,14 +97,70 @@ func TestProcessValidator(t *testing.T) {
 					err,
 				)
 			}
+
+			if tc.wantDetail != "" {
+				if err == nil ||
+					!strings.Contains(
+						err.Error(),
+						tc.wantDetail,
+					) {
+					t.Fatalf(
+						"expected diagnostic %q, got %v",
+						tc.wantDetail,
+						err,
+					)
+				}
+			}
+
+			// Infrastructure errors must not expose
+			// arbitrary subprocess stderr.
+			if errors.Is(err, ErrValidatorUnavailable) {
+				if strings.Contains(
+					err.Error(),
+					"internal process information",
+				) {
+					t.Fatal("unexpected process output exposed")
+				}
+			}
 		})
+	}
+}
+
+// Verify that compiler output cannot grow without limit.
+func TestLimitedOutput(t *testing.T) {
+	output := &limitedOutput{
+		limit: 32,
+	}
+
+	data := []byte(strings.Repeat("x", 100))
+
+	n, err := output.Write(data)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if n != len(data) {
+		t.Fatal("unexpected short write")
+	}
+
+	if output.buffer.Len() != 32 {
+		t.Fatalf(
+			"expected 32 captured bytes, got %d",
+			output.buffer.Len(),
+		)
+	}
+
+	if !strings.Contains(
+		output.String(),
+		"[compiler output truncated]",
+	) {
+		t.Fatal("missing truncation marker")
 	}
 }
 
 func TestProcessValidatorTimeout(t *testing.T) {
 	v := &ProcessValidator{
-		// exec replaces the shell with the sleep process,
-		// avoiding a separate descendant process.
 		BinaryPath: createTestExecutable(
 			t,
 			"exec sleep 30",
