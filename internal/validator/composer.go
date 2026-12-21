@@ -2,17 +2,15 @@ package validator
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 
 	boecoraza "github.com/tetratelabs/built-on-envoy/extensions/composer/waf/coraza"
 
-	// Composer v0.17.0 registers its bundled CRS versions
-	// through this package's init function.
-	//
-	// The blank import ensures that both LTS and latest CRS
-	// are registered when using the WAF loader outside Envoy.
+	// Register the bundled LTS and latest OWASP CRS versions
+	// when using Composer outside the Envoy runtime.
 	_ "github.com/tetratelabs/built-on-envoy/extensions/composer/waf/crs"
 
 	"go.uber.org/zap"
@@ -40,14 +38,29 @@ type composerConfig struct {
 	Metadata           json.RawMessage `json:"metadata"`
 }
 
-// Ensure ComposerValidator implements the WAFValidator interface.
+// Ensure ComposerValidator implements the context-aware
+// WAFValidator interface at compile time.
 var _ WAFValidator = (*ComposerValidator)(nil)
 
 // Validate attempts to construct a complete Coraza WAF.
 //
 // This performs configuration-load validation rather than
-// simply checking individual SecLang directives.
-func (v *ComposerValidator) Validate(data []byte) error {
+// simply checking the syntax of individual SecLang directives.
+//
+// Composer does not currently support interrupting WAF
+// construction through a context. The validation worker
+// enforces execution deadlines by running this implementation
+// inside a short-lived subprocess.
+func (v *ComposerValidator) Validate(
+	ctx context.Context,
+	data []byte,
+) error {
+	// Avoid starting validation if the caller has already
+	// cancelled the request or its deadline has expired.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	var cfg composerConfig
 
 	// Validate the Composer JSON structure and field types.
@@ -84,8 +97,8 @@ func (v *ComposerValidator) Validate(data []byte) error {
 
 	// Container Platform requires an explicit directives array.
 	//
-	// This is a local policy restriction rather than an
-	// upstream Composer JSON parsing requirement.
+	// This is a local restriction rather than an upstream
+	// Composer JSON parsing requirement.
 	if len(cfg.Directives) == 0 {
 		return fmt.Errorf("no Coraza directives supplied")
 	}
@@ -97,6 +110,12 @@ func (v *ComposerValidator) Validate(data []byte) error {
 
 	// Composer expects SecLang directives as a single string.
 	directives := strings.Join(cfg.Directives, "\n")
+
+	// Check cancellation again before starting the potentially
+	// expensive WAF construction operation.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	// Reuse Composer's existing WAF construction functionality.
 	//
@@ -126,6 +145,12 @@ func (v *ComposerValidator) Validate(data []byte) error {
 		logger,
 	)
 
+	// Prioritise cancellation if the deadline expired
+	// while Composer was constructing the WAF.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+
 	if err != nil {
 		return fmt.Errorf(
 			"Coraza WAF configuration failed to load: %w",
@@ -151,8 +176,8 @@ func validateMetrics(raw json.RawMessage) error {
 		RuleMatches    *bool   `json:"rule_matches"`
 	}
 
-	// Composer rejects unknown metrics fields so that
-	// misspelled settings are not silently ignored.
+	// Reject unknown metrics fields so that unsupported
+	// or misspelled settings are not silently ignored.
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 
@@ -177,7 +202,6 @@ func validateMetrics(raw json.RawMessage) error {
 
 	// rule_matches is a boolean. Its type is validated
 	// automatically during JSON decoding.
-
 	return nil
 }
 
@@ -195,8 +219,7 @@ func validateMetadata(raw json.RawMessage) error {
 		MatchedRules *bool `json:"matched_rules"`
 	}
 
-	// Reject unsupported or misspelled metadata settings,
-	// matching the behaviour of Composer's parser.
+	// Reject unsupported or misspelled metadata settings.
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 

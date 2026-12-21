@@ -1,9 +1,11 @@
 package validator
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
-// ErrValidatorBusy identifies temporary validator saturation,
-// rather than an invalid application WAF configuration.
+// ErrValidatorBusy indicates temporary worker saturation.
 var ErrValidatorBusy = errors.New(
 	"validator busy: retry the request",
 )
@@ -17,8 +19,8 @@ type LimitedValidator struct {
 
 var _ WAFValidator = (*LimitedValidator)(nil)
 
-// NewLimitedValidator wraps the existing validation engine
-// with a configurable concurrency limit.
+// NewLimitedValidator wraps an existing validator with
+// a concurrency limit.
 func NewLimitedValidator(
 	v WAFValidator,
 	maxConcurrent int,
@@ -29,25 +31,35 @@ func NewLimitedValidator(
 
 	return &LimitedValidator{
 		validator: v,
-
-		// A buffered channel acts as a semaphore.
-		slots: make(chan struct{}, maxConcurrent),
+		slots:     make(chan struct{}, maxConcurrent),
 	}
 }
 
-func (v *LimitedValidator) Validate(config []byte) error {
+// Validate acquires a compilation slot before invoking
+// the underlying validation implementation.
+func (v *LimitedValidator) Validate(
+	ctx context.Context,
+	config []byte,
+) error {
+	// Do not acquire a slot for an already cancelled request.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	select {
 	case v.slots <- struct{}{}:
 
-		// Release the slot whether validation succeeds or fails.
+		// Always release the slot, including when compilation
+		// fails or the request is cancelled.
 		defer func() {
 			<-v.slots
 		}()
 
-		return v.validator.Validate(config)
+		return v.validator.Validate(ctx, config)
 
 	default:
-		// Avoid an unbounded queue of expensive compilations.
+		// Avoid creating an unbounded queue of expensive
+		// compilation requests.
 		return ErrValidatorBusy
 	}
 }
