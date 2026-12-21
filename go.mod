@@ -1,9 +1,9 @@
 module github.com/ministryofjustice/container-platform-coraza-validator
 
-go 1.27.4
+go 1.27.5
 
 require (
-	github.com/tetratelabs/built-on-envoy/extensions/composer v0.16.0
+	github.com/tetratelabs/built-on-envoy/extensions/composer v0.17.0
 	go.uber.org/zap v1.28.0
 	k8s.io/api v0.37.4
 	k8s.io/apimachinery v0.37.4
@@ -11,13 +11,14 @@ require (
 
 require (
 	github.com/corazawaf/coraza-coreruleset/coraza/v3 v3.8.1 // indirect
-	github.com/corazawaf/coraza-coreruleset/crs/v4 v4.30.0 // indirect
+	github.com/corazawaf/coraza-coreruleset/crs/v4 v4.31.0 // indirect
+	github.com/corazawaf/coraza-coreruleset/lts/v4 v4.25.2 // indirect
 	github.com/corazawaf/coraza/v3 v3.8.1 // indirect
 	github.com/corazawaf/libinjection-go v0.3.3 // indirect
 	github.com/foxcpp/go-mockdns v1.3.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect
-	github.com/go-logr/logr v1.4.3 // indirect
-	github.com/goccy/go-json v0.11.2 // indirect
+	github.com/go-logr/logr v1.4.4 // indirect
+	github.com/goccy/go-json v0.12.0 // indirect
 	github.com/goccy/go-yaml v1.19.2 // indirect
 	github.com/gotnospirit/makeplural v0.0.0-20180622080156-a5f48d94d976 // indirect
 	github.com/gotnospirit/messageformat v0.0.0-20221001023931-dfe49f1eb092 // indirect
@@ -29,6 +30,7 @@ require (
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.3-0.20250322232337-35a7c28c31ee // indirect
 	github.com/petar-dambovaliev/aho-corasick v0.0.0-20250424160509-463d218d4745 // indirect
+	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/tidwall/gjson v1.18.0 // indirect
 	github.com/tidwall/match v1.1.1 // indirect
 	github.com/tidwall/pretty v1.2.1 // indirect

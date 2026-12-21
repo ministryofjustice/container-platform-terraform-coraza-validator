@@ -23,7 +23,8 @@ func TestComposerValidator(t *testing.T) {
 			}`,
 		},
 		{
-			name: "valid CRS configuration",
+			// Composer v0.17.0 defaults to LTS.
+			name: "default CRS configuration",
 			config: `{
 				"directives": [
 					"Include @coraza.conf",
@@ -34,7 +35,136 @@ func TestComposerValidator(t *testing.T) {
 			}`,
 		},
 		{
-			// Regression test for the original POC failure.
+			name: "explicit LTS CRS",
+			config: `{
+				"crs_version": "lts",
+				"directives": [
+					"Include @coraza.conf",
+					"SecRuleEngine On",
+					"Include @crs-setup.conf",
+					"Include @owasp_crs/*.conf"
+				]
+			}`,
+		},
+		{
+			name: "explicit latest CRS",
+			config: `{
+				"crs_version": "latest",
+				"directives": [
+					"Include @coraza.conf",
+					"SecRuleEngine On",
+					"Include @crs-setup.conf",
+					"Include @owasp_crs/*.conf"
+				]
+			}`,
+		},
+		{
+			// CRS selection must be validated by Composer,
+			// not by a locally maintained list of versions.
+			name: "unsupported CRS version",
+			config: `{
+				"crs_version": "invalid",
+				"directives": ["SecRuleEngine On"]
+			}`,
+			wantError: "unsupported crs_version",
+		},
+		{
+			name: "invalid CRS version type",
+			config: `{
+				"crs_version": true,
+				"directives": ["SecRuleEngine On"]
+			}`,
+			wantError: "invalid Composer configuration",
+		},
+		{
+			name: "valid full mode",
+			config: `{
+				"mode": "FULL",
+				"directives": ["SecRuleEngine On"]
+			}`,
+		},
+		{
+			name: "invalid mode",
+			config: `{
+				"mode": "INVALID",
+				"directives": ["SecRuleEngine On"]
+			}`,
+			wantError: "invalid WAF mode",
+		},
+		{
+			// New metrics setting introduced in v0.17.0.
+			name: "valid rule match metrics",
+			config: `{
+				"metrics": {
+					"authority_label": "route_name",
+					"rule_matches": true
+				},
+				"directives": ["SecRuleEngine On"]
+			}`,
+		},
+		{
+			name: "invalid rule match metrics type",
+			config: `{
+				"metrics": {
+					"rule_matches": "true"
+				},
+				"directives": ["SecRuleEngine On"]
+			}`,
+			wantError: "invalid metrics",
+		},
+		{
+			name: "unknown metrics field",
+			config: `{
+				"metrics": {
+					"unknown_field": true
+				},
+				"directives": ["SecRuleEngine On"]
+			}`,
+			wantError: "invalid metrics",
+		},
+		{
+			name: "invalid authority label",
+			config: `{
+				"metrics": {
+					"authority_label": "invalid"
+				},
+				"directives": ["SecRuleEngine On"]
+			}`,
+			wantError: "invalid metrics.authority_label",
+		},
+		{
+			// Dynamic metadata configuration in v0.17.0.
+			name: "valid metadata configuration",
+			config: `{
+				"metadata": {
+					"matched_rules": true
+				},
+				"directives": ["SecRuleEngine On"]
+			}`,
+		},
+		{
+			name: "invalid metadata field type",
+			config: `{
+				"metadata": {
+					"matched_rules": "true"
+				},
+				"directives": ["SecRuleEngine On"]
+			}`,
+			wantError: "invalid metadata",
+		},
+		{
+			name: "unknown metadata field",
+			config: `{
+				"metadata": {
+					"unknown_field": true
+				},
+				"directives": ["SecRuleEngine On"]
+			}`,
+			wantError: "invalid metadata",
+		},
+		{
+			// Regression test for the original configuration
+			// failure observed in the shared Envoy Gateway.
 			name: "invalid SecAction collection",
 			config: `{
 				"directives": [
@@ -72,8 +202,14 @@ func TestComposerValidator(t *testing.T) {
 				t.Fatal("expected validation failure")
 			}
 
+			// Verify the intended validation failure rather
+			// than accepting an unrelated compiler error.
 			if !strings.Contains(err.Error(), tc.wantError) {
-				t.Fatalf("unexpected error: %v", err)
+				t.Fatalf(
+					"expected error containing %q, got %v",
+					tc.wantError,
+					err,
+				)
 			}
 		})
 	}

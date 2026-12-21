@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"net/http"
 	"time"
@@ -12,16 +13,16 @@ import (
 
 const (
 	// Initial concurrency limit per validator pod.
-	// Benchmark before enabling production enforcement.
 	maxConcurrentValidations = 2
 )
 
-// startupConfig verifies that the validator can load its
-// required configuration dependencies.
+// startupConfigTemplate verifies that the validator can load
+// both CRS bundles provided by Composer v0.17.0.
 //
-// This is a startup dependency check, not global
-// configuration compatibility validation.
-const startupConfig = `{
+// This is a startup dependency check, not a compatibility
+// check against all existing application-specific WAF policies.
+const startupConfigTemplate = `{
+	"crs_version": "%s",
 	"directives": [
 		"Include @coraza.conf",
 		"SecRuleEngine On",
@@ -34,12 +35,11 @@ const startupConfig = `{
 func main() {
 	log.Println("Initialising Coraza admission validator")
 
-	// Initialise Composer's existing validation functionality.
 	composerValidator := &validator.ComposerValidator{
 		Logger: zap.NewNop(),
 	}
 
-	// Limit the number of simultaneous WAF compilations.
+	// Limit simultaneous WAF compilations.
 	v := validator.NewLimitedValidator(
 		composerValidator,
 		maxConcurrentValidations,
@@ -50,26 +50,40 @@ func main() {
 		maxConcurrentValidations,
 	)
 
-	// Verify required Coraza, CRS and CP configuration
-	// resources before accepting admission requests.
-	log.Println("Running startup WAF configuration validation")
+	// Validate both supported CRS bundles before accepting
+	// admission requests.
+	//
+	// Compile sequentially to avoid unnecessary startup
+	// CPU and memory pressure.
+	for _, version := range []string{"lts", "latest"} {
+		log.Printf(
+			"Running startup WAF configuration validation: crs_version=%s",
+			version,
+		)
 
-	if err := v.Validate([]byte(startupConfig)); err != nil {
-		// Do not accept admission requests if the validator
-		// cannot initialise successfully.
-		log.Fatalf(
-			"Startup WAF configuration validation failed: %v",
-			err,
+		config := fmt.Sprintf(
+			startupConfigTemplate,
+			version,
+		)
+
+		if err := v.Validate([]byte(config)); err != nil {
+			log.Fatalf(
+				"Startup WAF configuration validation failed: crs_version=%s error=%v",
+				version,
+				err,
+			)
+		}
+
+		log.Printf(
+			"Startup WAF configuration validation successful: crs_version=%s",
+			version,
 		)
 	}
 
-	log.Println(
-		"Startup WAF configuration validation successful",
-	)
-
 	mux := http.NewServeMux()
 
-	// Inject the concurrency-limited validator.
+	// Kubernetes admission requests use the concurrency-limited
+	// validator rather than the underlying compiler directly.
 	mux.Handle(
 		"/validate",
 		&admission.Handler{
@@ -78,7 +92,6 @@ func main() {
 	)
 
 	// Liveness confirms that the HTTPS process is responding.
-	// Do not perform expensive compilation during probes.
 	mux.HandleFunc(
 		"/healthz",
 		func(w http.ResponseWriter, r *http.Request) {
@@ -86,8 +99,8 @@ func main() {
 		},
 	)
 
-	// The server starts only after successful startup validation.
-	// Therefore, reaching /readyz confirms initialisation passed.
+	// The server only starts after both CRS bundles have
+	// successfully passed their startup dependency checks.
 	mux.HandleFunc(
 		"/readyz",
 		func(w http.ResponseWriter, r *http.Request) {
@@ -107,10 +120,8 @@ func main() {
 	log.Println("Coraza admission validator initialised successfully")
 	log.Println("Coraza admission webhook listening on :8443")
 
-	// cert-manager provisions the mounted TLS certificate.
-	//
-	// ListenAndServeTLS loads the certificate at startup.
-	// Certificate rotation must be handled separately.
+	// Certificate reloading will be implemented separately
+	// during Step 50.
 	log.Fatal(
 		server.ListenAndServeTLS(
 			"/certs/tls.crt",
