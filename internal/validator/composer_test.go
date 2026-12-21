@@ -1,6 +1,8 @@
 package validator
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -181,6 +183,7 @@ func TestComposerValidator(t *testing.T) {
 			wantError: "invalid Composer configuration",
 		},
 		{
+			// CP requires an explicit, non-empty directives array.
 			name:      "empty directives",
 			config:    `{"directives":[]}`,
 			wantError: "no Coraza directives supplied",
@@ -189,8 +192,17 @@ func TestComposerValidator(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			err := v.Validate([]byte(tc.config))
+			// Supply a context to the updated WAFValidator
+			// interface introduced in Step 48.3.
+			//
+			// These tests verify configuration-loading behaviour
+			// and do not require an execution deadline.
+			err := v.Validate(
+				context.Background(),
+				[]byte(tc.config),
+			)
 
+			// Valid configurations must compile successfully.
 			if tc.wantError == "" {
 				if err != nil {
 					t.Fatal(err)
@@ -198,6 +210,7 @@ func TestComposerValidator(t *testing.T) {
 				return
 			}
 
+			// Invalid configurations must return an error.
 			if err == nil {
 				t.Fatal("expected validation failure")
 			}
@@ -212,5 +225,37 @@ func TestComposerValidator(t *testing.T) {
 				)
 			}
 		})
+	}
+}
+
+// TestComposerValidatorCancelledContext verifies that an
+// already cancelled request returns a cancellation error.
+//
+// Composer does not support interrupting an active WAF
+// compilation through context alone. Active compilation
+// termination is handled by ProcessValidator.
+func TestComposerValidatorCancelledContext(t *testing.T) {
+	v := &ComposerValidator{}
+
+	// Create and immediately cancel the validation context.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	config := []byte(`{
+		"directives": [
+			"Include @coraza.conf",
+			"SecRuleEngine On"
+		]
+	}`)
+
+	err := v.Validate(ctx, config)
+
+	// The adapter should respect cancellation before
+	// attempting to construct a Coraza WAF.
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf(
+			"expected context.Canceled, got %v",
+			err,
+		)
 	}
 }

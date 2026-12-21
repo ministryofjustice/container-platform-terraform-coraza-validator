@@ -1,6 +1,7 @@
 package validator
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,14 +12,19 @@ import (
 // TestIncludedFileChanges verifies that the same Composer
 // configuration is revalidated when an included file changes.
 //
-// This protects against stale validation results when CP
-// configuration dependencies are updated.
+// This protects against stale validation results when
+// CP-managed configuration dependencies are updated.
 func TestIncludedFileChanges(t *testing.T) {
 	v := &ComposerValidator{}
 
-	// Use a temporary file rather than modifying the real
-	// Container Platform configuration.
-	path := filepath.Join(t.TempDir(), "custom.conf")
+	ctx := context.Background()
+
+	// Use a temporary file rather than modifying the
+	// real Container Platform configuration.
+	path := filepath.Join(
+		t.TempDir(),
+		"custom.conf",
+	)
 
 	if err := os.WriteFile(
 		path,
@@ -41,7 +47,7 @@ func TestIncludedFileChanges(t *testing.T) {
 	}
 
 	// The original configuration must compile successfully.
-	if err := v.Validate(config); err != nil {
+	if err := v.Validate(ctx, config); err != nil {
 		t.Fatalf(
 			"initial validation failed: %v",
 			err,
@@ -58,19 +64,24 @@ func TestIncludedFileChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Composer must not accept a stale cached WAF.
-	if err := v.Validate(config); err == nil {
+	// Composer must not accept an outdated cached WAF
+	// after the included configuration has changed.
+	err = v.Validate(ctx, config)
+
+	if err == nil {
 		t.Fatal(
 			"expected changed included file to be rejected",
 		)
-	} else if !strings.Contains(
+	}
+
+	if !strings.Contains(
 		err.Error(),
 		"Coraza WAF configuration failed to load",
 	) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Restore the valid file and verify recovery.
+	// Restore the valid configuration and verify recovery.
 	if err := os.WriteFile(
 		path,
 		[]byte("SecRuleEngine On\n"),
@@ -79,7 +90,7 @@ func TestIncludedFileChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := v.Validate(config); err != nil {
+	if err := v.Validate(ctx, config); err != nil {
 		t.Fatalf(
 			"validation failed after restoring file: %v",
 			err,

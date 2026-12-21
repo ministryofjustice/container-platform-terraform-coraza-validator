@@ -2,8 +2,11 @@ package policy
 
 import "testing"
 
+// TestExtractCorazaConfigs verifies that Coraza configuration
+// is extracted from the EnvoyExtensionPolicy.
+//
+// Regression test for the singular dynamicModule field.
 func TestExtractCorazaConfigs(t *testing.T) {
-	// Regression test for the singular dynamicModule field.
 	data := []byte(`{
 		"spec": {
 			"dynamicModule": [
@@ -19,6 +22,7 @@ func TestExtractCorazaConfigs(t *testing.T) {
 	}`)
 
 	configs, err := ExtractCorazaConfigs(data)
+
 	if err != nil {
 		t.Fatal(err)
 	}
