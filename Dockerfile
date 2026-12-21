@@ -1,4 +1,4 @@
-# Use the Go toolchain required by the tested Composer dependency.
+# Use the Go toolchain required by the Composer dependency.
 ARG GO_VERSION
 
 # Build using the native architecture of the build machine.
@@ -15,32 +15,34 @@ RUN go mod download
 
 COPY . .
 
-# Cross-compile the standalone CLI for the target architecture.
+# Build the standalone Composer validation executable.
 RUN CGO_ENABLED=0 \
     GOOS=${TARGETOS} \
     GOARCH=${TARGETARCH} \
     go build -trimpath -o /validate ./cmd/validate
 
-# Cross-compile the Kubernetes admission webhook.
+# Build the worker responsible for compilation subprocesses,
+# concurrency limits and execution deadlines.
+RUN CGO_ENABLED=0 \
+    GOOS=${TARGETOS} \
+    GOARCH=${TARGETARCH} \
+    go build -trimpath -o /worker ./cmd/worker
+
+# Build the Kubernetes admission HTTPS server.
 RUN CGO_ENABLED=0 \
     GOOS=${TARGETOS} \
     GOARCH=${TARGETARCH} \
     go build -trimpath -o /webhook ./cmd/webhook
 
-# Minimal runtime image for the standalone CLI.
-FROM gcr.io/distroless/static:nonroot AS cli
+# Single runtime image containing all three executables.
+FROM gcr.io/distroless/static:nonroot
 
 COPY --from=builder /validate /validate
-
-USER 65532:65532
-
-ENTRYPOINT ["/validate"]
-
-# Minimal runtime image for the admission webhook.
-FROM gcr.io/distroless/static:nonroot AS webhook
-
+COPY --from=builder /worker /worker
 COPY --from=builder /webhook /webhook
 
 USER 65532:65532
 
+# Default to the admission webhook.
+# Kubernetes overrides this for the worker container.
 ENTRYPOINT ["/webhook"]
