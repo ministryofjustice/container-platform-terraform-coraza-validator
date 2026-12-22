@@ -1,0 +1,14 @@
+digraph G {
+ graph [rankdir=TB,bgcolor="#ffffff",pad=.25,nodesep=.45,ranksep=.55,fontname="Arial",label="Coraza admission validation",labelloc=t,fontsize=20];
+ node [shape=box,style="rounded,filled",fillcolor="#eff6ff",color="#64748b",fontcolor="#172554",fontname="Arial",fontsize=12,margin=".18,.12"];
+ edge [color="#475569",fontcolor="#334155",fontname="Arial",fontsize=10,arrowsize=.7];
+ A [label="Application team\nTerraform / GitOps / kubectl"]; K [label="Kubernetes API server"]; S [label="Validator Service :443"]; T [label="TLS Secret",fillcolor="#f1f5f9"]; F [label="CP ConfigMap",fillcolor="#f1f5f9"];
+ subgraph cluster_p {label="Validator pod | two containers, one image"; style="rounded,filled";color="#94a3b8";fillcolor="#f8fafc";fontname="Arial";fontsize=13;
+ H [label="Webhook container\n/webhook :8443"];
+ subgraph cluster_w {label="Worker container";style="rounded,filled";color="#94a3b8";fillcolor="#ffffff";
+ W [label="/worker | localhost :8080"]; C [label="Short-lived /validate process"]; B [label="BOE Composer / Coraza / CRS"];
+ W -> C [label="stdin"]; C -> B [label="Load configuration"]; B -> C [label="Load result",constraint=false]; C -> W [label="Exit code + diagnostic",constraint=false]; }
+ H -> W [label="Configuration JSON"]; W -> H [label="HTTP result",constraint=false]; }
+ A -> K [label="Submit policy"]; K -> S [label="HTTPS AdmissionReview"]; S -> H; T -> H [label="Mounted"]; F -> W [label="Mounted"];
+ H -> K [label="Admission decision",constraint=false]; K -> A [label="Denied: compiler reason",constraint=false]; E [label="Envoy Gateway\nreconciliation",fillcolor="#ecfdf5"]; K -> E [label="Allowed: persist policy"]; {rank=same; S; T; F; E;}
+}
