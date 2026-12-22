@@ -1,0 +1,7 @@
+digraph Overview {
+ graph [rankdir=TB, bgcolor="#ffffff", pad=0.2, nodesep=0.35, ranksep=0.35];
+ node [shape=box, style="rounded,filled", fillcolor="#f1f5f9", color="#64748b", fontcolor="#172b42", fontname="Arial", fontsize=12, margin="0.18,0.12"];
+ edge [color="#64748b", fontname="Arial", fontsize=10, fontcolor="#334155"];
+ team [label="Application team\nSubmits WAF policy"]; api [label="Kubernetes API server"]; validator [label="Coraza admission validator\nChecks configuration loading", fillcolor="#e0efff"]; accepted [label="Valid: policy may proceed\nto Envoy Gateway", fillcolor="#e5f4e9"]; rejected [label="Invalid: policy rejected\nwith compiler diagnostic", fillcolor="#fce9e7"];
+ team -> api -> validator; validator -> accepted; validator -> rejected; {rank=same; accepted; rejected;}
+}

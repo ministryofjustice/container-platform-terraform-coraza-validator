@@ -23,4 +23,4 @@ WAFValidator is the context-aware interface. The admission server uses RemoteVal
 
 ## Capacity and scaling
 
-See [Scaling and capacity management](../../README.md#scaling-and-capacity-management) for replica sizing, resource allocation, concurrency tuning and timeout coordination. The current per-worker concurrency limit is two; changing it requires rebuilding the shared image.
+See [Scaling and capacity management](../../docs/operations.md#scaling-and-capacity-management) for replica sizing, resource allocation, concurrency tuning and timeout coordination. The current per-worker concurrency limit is two; changing it requires rebuilding the shared image.
