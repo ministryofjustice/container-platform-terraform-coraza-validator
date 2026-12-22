@@ -19,8 +19,8 @@ output "service_dns_name" {
 }
 
 output "webhook_configuration_name" {
-  description = "Name of the registered webhook, when enabled."
-  value       = var.webhook_enabled ? var.name : null
+  description = "Name of the registered ValidatingWebhookConfiguration."
+  value       = var.name
 }
 
 output "tls_secret_name" {

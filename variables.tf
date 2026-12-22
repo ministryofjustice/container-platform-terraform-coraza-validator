@@ -31,12 +31,6 @@ variable "coraza_cp_configmap_name" {
   default     = "coraza-cp-config"
 }
 
-variable "webhook_enabled" {
-  description = "Whether to register the validating admission webhook."
-  type        = bool
-  default     = false
-}
-
 variable "webhook_failure_policy" {
   description = "Behaviour when the admission webhook cannot respond."
   type        = string
@@ -64,16 +58,13 @@ variable "webhook_timeout_seconds" {
 }
 
 variable "namespace_selector" {
-  description = "Namespace labels used to scope validation. An empty map matches all namespaces."
+  description = "Optional namespace labels used to scope admission validation. By default, all namespaces are included."
   type        = map(string)
-
-  default = {
-    coraza-validation = "enabled"
-  }
+  default     = {}
 }
 
 variable "resources" {
-  description = "CPU and memory resources for each validator container."
+  description = "CPU and memory resources for the admission webhook container."
 
   type = object({
     requests = map(string)

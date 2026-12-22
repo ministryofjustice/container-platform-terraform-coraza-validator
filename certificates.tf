@@ -1,4 +1,4 @@
-# Bootstrap the dedicated certificate authority.
+# Create a self-signed issuer for the dedicated webhook CA.
 resource "kubectl_manifest" "selfsigned_issuer" {
   yaml_body = templatefile(
     "${path.module}/templates/selfsigned-issuer.yaml",
@@ -7,6 +7,13 @@ resource "kubectl_manifest" "selfsigned_issuer" {
       namespace = var.namespace
     }
   )
+
+  wait_for {
+    condition {
+      type   = "Ready"
+      status = "True"
+    }
+  }
 }
 
 # Generate the CA certificate and corresponding Secret.
@@ -20,6 +27,14 @@ resource "kubectl_manifest" "ca_certificate" {
       issuer_name = local.selfsigned_issuer_name
     }
   )
+
+  # Wait until cert-manager has issued the CA certificate.
+  wait_for {
+    condition {
+      type   = "Ready"
+      status = "True"
+    }
+  }
 
   depends_on = [
     kubectl_manifest.selfsigned_issuer
@@ -36,6 +51,15 @@ resource "kubectl_manifest" "ca_issuer" {
       ca_secret_name = local.ca_name
     }
   )
+
+  # Ensure the CA-backed issuer is ready before requesting
+  # the webhook's HTTPS serving certificate.
+  wait_for {
+    condition {
+      type   = "Ready"
+      status = "True"
+    }
+  }
 
   depends_on = [
     kubectl_manifest.ca_certificate
@@ -54,6 +78,15 @@ resource "kubectl_manifest" "serving_certificate" {
       service_dns_name = local.service_dns_name
     }
   )
+
+  # Do not deploy the webhook until its serving certificate
+  # and private key have been provisioned.
+  wait_for {
+    condition {
+      type   = "Ready"
+      status = "True"
+    }
+  }
 
   depends_on = [
     kubectl_manifest.ca_issuer

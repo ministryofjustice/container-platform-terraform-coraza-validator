@@ -13,7 +13,8 @@ webhooks:
     admissionReviewVersions:
       - v1
 
-    # Permit server-side dry runs.
+    # Validation does not modify Kubernetes resources.
+    # This also permits server-side dry runs.
     sideEffects: None
 
     # Fail closed when validation cannot be performed.
@@ -23,7 +24,8 @@ webhooks:
 
     matchPolicy: Exact
 
-    # Scope the initial rollout to selected namespaces.
+    # Validate policies across all namespaces by default.
+    # Consumers may optionally restrict validation using labels.
     namespaceSelector:
       matchLabels: ${jsonencode(namespace_selector)}
 

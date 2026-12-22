@@ -15,11 +15,11 @@ resource "kubectl_manifest" "deployment" {
     }
   )
 
-  # Wait until both containers have initialised successfully.
+  # Wait until the webhook and compilation worker are ready.
   wait_for_rollout = true
 
-  # The admission server requires the serving certificate
-  # provisioned by cert-manager.
+  # The serving certificate must be available before the
+  # HTTPS webhook container can initialise.
   depends_on = [
     kubectl_manifest.serving_certificate
   ]

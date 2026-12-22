@@ -1,8 +1,4 @@
 resource "kubectl_manifest" "webhook" {
-  # Allow the validator infrastructure to be deployed before
-  # registering fail-closed admission validation.
-  count = var.webhook_enabled ? 1 : 0
-
   yaml_body = templatefile(
     "${path.module}/templates/webhook.yaml",
     {
@@ -22,8 +18,18 @@ resource "kubectl_manifest" "webhook" {
     "webhooks.0.clientConfig.caBundle"
   ]
 
+  # Wait for cert-manager to inject a non-empty CA bundle
+  # before considering webhook registration complete.
+  wait_for {
+    field {
+      key        = "webhooks.[0].clientConfig.caBundle"
+      value      = ".+"
+      value_type = "regex"
+    }
+  }
+
   # Register admission only after the validator Deployment
-  # has rolled out and the internal Service exists.
+  # has rolled out and its Service has been created.
   depends_on = [
     kubectl_manifest.deployment,
     kubectl_manifest.service
