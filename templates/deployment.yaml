@@ -1,0 +1,186 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+  labels:
+    app: ${name}
+
+spec:
+  replicas: ${replicas}
+
+  selector:
+    matchLabels:
+      app: ${name}
+
+  # Maintain availability during rolling upgrades.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+
+  template:
+    metadata:
+      labels:
+        app: ${name}
+
+    spec:
+      # Neither container requires Kubernetes API credentials.
+      automountServiceAccountToken: false
+
+      # Prevent containers from sharing process namespaces.
+      shareProcessNamespace: false
+
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+
+      # Encourage replicas to run on different worker nodes.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: ${name}
+
+      containers:
+        # Kubernetes admission HTTPS server.
+        - name: validator
+          image: ${jsonencode(image)}
+          imagePullPolicy: IfNotPresent
+
+          # Select the webhook executable from the shared image.
+          command:
+            - /webhook
+
+          ports:
+            - name: https
+              containerPort: ${container_port}
+              protocol: TCP
+
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+          resources: ${jsonencode(resources)}
+
+          # Allow time for the worker to initialise both CRS bundles.
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: https
+              scheme: HTTPS
+            timeoutSeconds: 2
+            periodSeconds: 5
+            failureThreshold: 30
+
+          # Only route admission requests to pods with
+          # an available validation worker.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: https
+              scheme: HTTPS
+            timeoutSeconds: 2
+            periodSeconds: 10
+            failureThreshold: 3
+
+          # Check the HTTPS server independently of compilation.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: https
+              scheme: HTTPS
+            timeoutSeconds: 2
+            periodSeconds: 10
+            failureThreshold: 3
+
+          volumeMounts:
+            # TLS material is mounted only into the webhook.
+            - name: tls
+              mountPath: /certs
+              readOnly: true
+
+        # Coraza WAF compilation worker.
+        - name: worker
+
+          # Both containers use the same versioned image.
+          image: ${jsonencode(image)}
+          imagePullPolicy: IfNotPresent
+
+          # Override the default image entry point.
+          command:
+            - /worker
+
+          securityContext:
+            # Use a different UID from the HTTPS server.
+            runAsUser: 65533
+            runAsGroup: 65533
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+
+          resources: ${jsonencode(worker_resources)}
+
+          # The worker binds to localhost, so use an exec probe
+          # rather than a kubelet HTTP probe against the pod IP.
+          startupProbe:
+            exec:
+              command:
+                - /worker
+                - healthcheck
+            timeoutSeconds: 2
+            periodSeconds: 5
+            failureThreshold: 30
+
+          readinessProbe:
+            exec:
+              command:
+                - /worker
+                - healthcheck
+            timeoutSeconds: 2
+            periodSeconds: 10
+            failureThreshold: 3
+
+          livenessProbe:
+            exec:
+              command:
+                - /worker
+                - healthcheck
+            timeoutSeconds: 2
+            periodSeconds: 10
+            failureThreshold: 3
+
+          volumeMounts:
+            # The compiler receives CP configuration but
+            # does not receive the webhook TLS Secret.
+            - name: coraza-cp-config
+              mountPath: ${coraza_cp_mount_path}
+              readOnly: true
+
+            # Provide bounded writable temporary storage.
+            - name: worker-tmp
+              mountPath: /tmp
+
+      volumes:
+        - name: tls
+          secret:
+            secretName: ${tls_secret_name}
+
+        - name: coraza-cp-config
+          configMap:
+            name: ${coraza_cp_configmap_name}
+
+        - name: worker-tmp
+          emptyDir:
+            sizeLimit: 64Mi

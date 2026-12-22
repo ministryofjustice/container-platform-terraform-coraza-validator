@@ -1,0 +1,15 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+  labels:
+    app: ${name}
+
+spec:
+  # Keep one validator available during voluntary disruptions.
+  minAvailable: 1
+
+  selector:
+    matchLabels:
+      app: ${name}

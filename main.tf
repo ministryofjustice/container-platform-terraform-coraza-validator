@@ -1,1 +1,18 @@
-# Add your module resources here
+locals {
+  # Internal HTTPS listener and Kubernetes Service port.
+  container_port = 8443
+  service_port   = 443
+
+  # Must match the Include path used by Envoy WAF policies.
+  coraza_cp_mount_path = "/etc/coraza/cp"
+
+  # TLS resource names.
+  selfsigned_issuer_name = "${var.name}-selfsigned"
+  ca_name                = "${var.name}-ca"
+  tls_secret_name        = "${var.name}-tls"
+
+  # Kubernetes validates the certificate against this DNS name.
+  service_dns_name = "${var.name}.${var.namespace}.svc"
+
+  webhook_name = "${var.name}.container-platform.service.justice.gov.uk"
+}

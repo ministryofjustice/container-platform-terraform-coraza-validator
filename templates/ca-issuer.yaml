@@ -1,0 +1,9 @@
+# Issue serving certificates using the generated CA.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: ${name}
+  namespace: ${namespace}
+spec:
+  ca:
+    secretName: ${ca_secret_name}
